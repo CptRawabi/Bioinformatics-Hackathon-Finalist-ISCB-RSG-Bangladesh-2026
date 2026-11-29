@@ -30,13 +30,22 @@ M2 minus M1 = -0.046 [-0.105, +0.008]. With a stricter benign set the difference
 4. **Evaluate:** robustness (ESM-only, strict benign set), Bangladeshi-isolate variants, exploratory domain enrichment (literature numbering shifted by -2, verified on 9 residues), figures.
 5. **Record:** `analysis_log.json` (versions, parameters, counts, AUCs), saved tables and figures in Google Drive `rv0678/`.
 
-## Repository layout
-| File | Purpose |
-|---|---|
+## Repository Layout
 
-| `scripts/01-03_*.ps1`, `CODING_SCRIPTS.txt` | Task A PowerShell scripts (download, parse WHO annex, build table) |
-| `COLAB_SCRIPTS.txt` | All Colab cells (analysis, figures, log) |
-| `outputs/` | Files written to Drive: `variant_table.csv`, `figure1_hackathon.png`, `figure2_hackathon.png`
+| File / Directory | Purpose |
+|---|---|
+| `scripts/` | Contains the PowerShell scripts and supporting code documentation. |
+| `scripts/01_download_sources.ps1` | Downloads the required data sources. |
+| `scripts/02_parse_who3.ps1` | Parses the WHO catalogue (third edition). |
+| `scripts/03_build_variant_table.ps1` | Builds the consolidated variant dataset. |
+| `scripts/CODING_SCRIPTS.txt` | Contains the Task A PowerShell scripts. |
+| `scripts/COLAB_SCRIPTS.txt` | Contains the Google Colab analysis code, including model evaluation, figures, and logging. |
+| `outputs/` | Contains the analysis notebook and generated outputs. |
+| `outputs/Main_Hackathon.ipynb` | Main Google Colab/Jupyter notebook containing the analysis workflow. |
+| `outputs/variant_table.csv` | Consolidated variant dataset. |
+| `outputs/figure1_hackathon.png` | First analysis figure. |
+| `outputs/figure2_hackathon.png` | Second analysis figure. |
+| `README.md` | Project overview, methodology, and reproduction instructions. |
 
 ## Variant table (Task A)
 - **210 variants:** 66 resistant (5 WHO group 1, 38 group 2, 23 MIC-based), 5 susceptible (D15G, L39S, A86T, A101T, M146R; MIC-based), 139 VUS (WHO group 3, including 12 flagged `CONFLICT` where MICs disagree).
