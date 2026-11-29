@@ -1,0 +1,390 @@
+================================================================================
+COLAB_SCRIPTS.txt
+Rv0678 (MmpR5) / bedaquiline resistance: Colab pipeline (everything after Task A)
+Cells are separated by "# %%" markers. Paste each into its own Google Colab cell
+and run in order (Runtime -> T4 GPU is optional; ESM-2 35M also runs on CPU).
+Input : variant_table.csv (Task A output, 210 missense variants)
+Output: files in Google Drive folder /MyDrive/rv0678
+Boltz co-folding was attempted but dropped (install exceeded the time limit);
+it is NOT part of this pipeline.
+Lines starting with "!" are Colab shell commands.
+================================================================================
+
+
+# %% CELL 1: setup, Drive, load the variant table
+from google.colab import drive
+drive.mount('/content/drive')
+!pip install -q biotite scikit-learn biopython transformers py3Dmol
+import os, re, json, platform, datetime
+import numpy as np, pandas as pd
+from google.colab import files
+
+WORK = "/content/drive/MyDrive/rv0678"; os.makedirs(WORK, exist_ok=True)
+if not os.path.exists("variant_table.csv"):
+    files.upload()                      # choose variant_table.csv
+raw = pd.read_csv("variant_table.csv")
+raw.to_csv(f"{WORK}/variant_table.csv", index=False)
+print(raw.shape, raw.label.value_counts().to_dict())
+
+
+# %% CELL 2: analysis labels (resistant / benign_proxy / VUS)
+MIN_S = 2   # benign-proxy rule: 0 resistant and >= MIN_S susceptible WHO isolates. Robustness run: 3
+SEQ = ("MSVNDGVDQMGAEPDIMEFVEQMGGYFESRSLTRLAGRLLGWLLVCDPERQSSEELATAL"
+       "AASSGGISTNARMLIQFGFIERLAVAGDRRTYFRLRPNAFAAGERERIRAMAELQDLADV"
+       "GLRALGDAPPQRSRRLREMRDLLAYMENVVSDALGRYSQRTGEDD")   # UniProt I6Y8F7, 165 aa
+assert len(SEQ) == 165
+# numbering check: every wt_aa must match the sequence at its stated position
+assert all(SEQ[r - 1] == w for r, w in zip(raw.residue_number, raw.wt_aa)), "numbering mismatch"
+
+def rs(s):
+    m = re.match(r"\s*(\d+) \(R:(\d+), S:(\d+)\)", str(s))
+    return (int(m[2]), int(m[3])) if m else (np.nan, np.nan)
+
+df = raw.copy()
+df[["R", "S"]] = df.n_isolates.apply(lambda s: pd.Series(rs(s)))
+conflict = df.notes.fillna("").str.contains("CONFLICT")
+df["group"] = "VUS"
+df.loc[df.label == "resistant", "group"] = "resistant"
+df.loc[df.label == "susceptible", "group"] = "benign_proxy"
+df.loc[(df.label == "VUS") & (df.R == 0) & (df.S >= MIN_S) & ~conflict, "group"] = "benign_proxy"
+df["train"] = df.group.isin(["resistant", "benign_proxy"])
+print(df.group.value_counts())            # expected: VUS 121, resistant 66, benign_proxy 23
+df.to_csv(f"{WORK}/variants_labelled.csv", index=False)
+
+
+# %% CELL 3: 4NB5 - find the true dimers and test the numbering offset
+import biotite.database.rcsb as rcsb
+import biotite.structure as struc, biotite.structure.io.pdbx as pdbx
+from biotite.sequence import ProteinSequence
+from scipy.spatial import cKDTree
+from itertools import combinations
+
+path = rcsb.fetch("4NB5", "cif", "/content")
+st = pdbx.get_structure(pdbx.CIFFile.read(path), model=1)
+st = st[struc.filter_amino_acids(st)]
+chains = sorted(set(st.chain_id))
+
+def one_letter(n):
+    try: return ProteinSequence.convert_letter_3to1(n)
+    except Exception: return "X"
+
+print("Numbering offset test (PDB number minus offset = UniProt number):")
+for c in chains:
+    a = st[st.chain_id == c]
+    starts = struc.get_residue_starts(a)
+    ids, aas = a.res_id[starts], [one_letter(n) for n in a.res_name[starts]]
+    best = max(range(-6, 7), key=lambda off: sum(
+        1 <= i - off <= 165 and SEQ[i - off - 1] == aa for i, aa in zip(ids, aas)))
+    hit = sum(1 <= i - best <= 165 and SEQ[i - best - 1] == aa for i, aa in zip(ids, aas))
+    print(f"chain {c}: PDB {ids.min()}-{ids.max()}, {len(ids)} residues, best offset {best}, matches {hit}/{len(ids)}")
+
+print("\nResidues in contact between chain pairs (4.5 A):")
+for a, b in combinations(chains, 2):
+    A, B = st[st.chain_id == a], st[st.chain_id == b]
+    hits = cKDTree(A.coord).query_ball_tree(cKDTree(B.coord), 4.5)
+    print(a, b, "residues of", a, "in contact:", len({A.res_id[i] for i, h in enumerate(hits) if h}))
+# Result obtained: offset 0 for all chains; dimers = A+B and C+D (53 contact residues each)
+
+
+# %% CELL 4: structural features (position + interface), averaged over both dimers
+MAXASA = dict(A=121, R=265, N=187, D=187, C=148, E=214, Q=214, G=97, H=216, I=195,
+              L=191, K=230, M=203, F=228, P=154, S=143, T=163, W=264, Y=255, V=165)
+DIMERS = {"AB": ("A", "B"), "CD": ("C", "D")}
+rows = []
+for name, (X, Y) in DIMERS.items():
+    dim = st[np.isin(st.chain_id, [X, Y])]
+    dim = dim[dim.element != "H"]
+    sasa_dimer = struc.sasa(dim, vdw_radii="ProtOr")
+    dimer_rows = []
+    for me, other in [(X, Y), (Y, X)]:
+        A = dim[dim.chain_id == me]; B = dim[dim.chain_id == other]
+        starts = struc.get_residue_starts(A)
+        res_id = A.res_id[starts]
+        aa = [one_letter(n) for n in A.res_name[starts]]
+        s_mono = struc.apply_residue_wise(A, struc.sasa(A, vdw_radii="ProtOr"), np.nansum)
+        s_dimer = struc.apply_residue_wise(A, sasa_dimer[dim.chain_id == me], np.nansum)
+        tree_B = cKDTree(B.coord)
+        d_atom = tree_B.query(A.coord)[0]
+        iface_dist = np.minimum.reduceat(d_atom, starts)
+        n_atom = tree_B.query_ball_point(A.coord, 4.5, return_length=True)
+        contacts = np.add.reduceat(np.asarray(n_atom), starts)
+        ca = A[A.atom_name == "CA"]
+        ca_xyz = {r: c for r, c in zip(ca.res_id, ca.coord)}
+        xyz = np.array([ca_xyz.get(r, [np.nan] * 3) for r in res_id])
+        for i in range(len(res_id)):
+            dimer_rows.append(dict(
+                dimer=name, chain=me, pos=int(res_id[i]), aa=aa[i],
+                rsasa_mono=s_mono[i] / MAXASA.get(aa[i], 180),
+                buried_area=s_mono[i] - s_dimer[i],
+                iface_dist=iface_dist[i], contacts=int(contacts[i]), xyz=xyz[i]))
+    iface_pts = np.array([r["xyz"] for r in dimer_rows if r["buried_area"] > 5])
+    centre = np.nanmean(iface_pts, axis=0)          # centre of the interface
+    for r in dimer_rows:
+        r["cent_dist"] = float(np.linalg.norm(r["xyz"] - centre)); r.pop("xyz")
+    rows += dimer_rows
+
+per_chain = pd.DataFrame(rows)
+feat = (per_chain.groupby("pos")
+        .agg(aa=("aa", "first"), n_copies=("chain", "count"),
+             rsasa_mono=("rsasa_mono", "mean"), cent_dist=("cent_dist", "mean"),
+             buried_area=("buried_area", "mean"), iface_dist=("iface_dist", "mean"),
+             contacts=("contacts", "mean")).reset_index())
+feat.to_csv(f"{WORK}/struct_features_4NB5.csv", index=False)
+per_chain.to_csv(f"{WORK}/struct_features_per_chain.csv", index=False)
+w = per_chain.pivot_table(index="pos", columns="dimer", values="buried_area").dropna()
+print("AB vs CD buried-area correlation:", round(w["AB"].corr(w["CD"]), 3))   # obtained: 0.959
+
+m = df.merge(feat, left_on="residue_number", right_on="pos", how="left")
+m["scorable"] = m.pos.notna()               # residues not modelled in 4NB5 cannot be scored
+print(m.groupby(["group", "scorable"]).size())
+print("interface residues (buried > 5 A^2):", (feat.buried_area > 5).sum())    # obtained: 58
+
+
+# %% CELL 5: mutation-aware features
+from Bio.Align import substitution_matrices
+B62 = substitution_matrices.load("BLOSUM62")
+KD  = dict(A=1.8, R=-4.5, N=-3.5, D=-3.5, C=2.5, Q=-3.5, E=-3.5, G=-0.4, H=-3.2, I=4.5,
+           L=3.8, K=-3.9, M=1.9, F=2.8, P=-1.6, S=-0.8, T=-0.7, W=-0.9, Y=-1.3, V=4.2)
+VOL = dict(A=88.6, R=173.4, N=114.1, D=111.1, C=108.5, Q=143.8, E=138.4, G=60.1, H=153.2, I=166.7,
+           L=166.7, K=168.6, M=162.9, F=189.9, P=112.7, S=89.0, T=116.1, W=227.8, Y=193.6, V=140.0)
+CHG = dict(R=1, K=1, H=0.5, D=-1, E=-1)
+m["blosum"]   = [B62[w_][u] for w_, u in zip(m.wt_aa, m.mut_aa)]
+m["d_hydro"]  = [abs(KD[u] - KD[w_]) for w_, u in zip(m.wt_aa, m.mut_aa)]
+m["d_vol"]    = [abs(VOL[u] - VOL[w_]) for w_, u in zip(m.wt_aa, m.mut_aa)]
+m["d_charge"] = [abs(CHG.get(u, 0) - CHG.get(w_, 0)) for w_, u in zip(m.wt_aa, m.mut_aa)]
+m["to_pro"]   = (m.mut_aa == "P").astype(int)
+m["iface_x_vol"]    = m.buried_area * m.d_vol / 100
+m["iface_x_hydro"]  = m.buried_area * m.d_hydro / 100
+m["iface_x_blosum"] = m.contacts * (4 - m.blosum) / 10
+m.to_csv(f"{WORK}/variants_features_v1.csv", index=False)
+
+
+# %% CELL 6: stability proxy (ESM-2 35M masked-marginal log-likelihood ratio)
+import torch
+from transformers import AutoTokenizer, EsmForMaskedLM
+device = "cuda" if torch.cuda.is_available() else "cpu"
+name = "facebook/esm2_t12_35M_UR50D"
+tok = AutoTokenizer.from_pretrained(name)
+model = EsmForMaskedLM.from_pretrained(name).eval().to(device)
+ids = tok(SEQ, return_tensors="pt")["input_ids"].to(device)
+assert ids.shape[1] == 167                  # 165 residues + start and end tokens
+logp = {}
+with torch.no_grad():
+    for pos in range(1, 166):
+        x = ids.clone(); x[0, pos] = tok.mask_token_id
+        logp[pos] = torch.log_softmax(model(x).logits[0, pos], -1).cpu()
+
+def esm_score(r):
+    lp = logp[int(r.residue_number)]
+    return float(lp[tok.convert_tokens_to_ids(r.mut_aa)] - lp[tok.convert_tokens_to_ids(r.wt_aa)])
+
+m["esm_llr"] = m.apply(esm_score, axis=1)   # more negative = less expected substitution
+m.to_csv(f"{WORK}/variants_features_v2.csv", index=False)
+print(m.groupby("group").esm_llr.describe()[["count", "mean", "std"]])
+
+
+# %% CELL 7: model comparison M0 / M1 / M2 + shuffled control + VUS ranking
+from sklearn.model_selection import StratifiedGroupKFold
+from sklearn.linear_model import LogisticRegression
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
+from sklearn.metrics import roc_auc_score
+
+T = m[m.scorable & m.train].reset_index(drop=True)
+y = (T.group == "resistant").astype(int).values
+groups = T.residue_number.values            # variants at one residue stay in the same CV fold
+print("training set:", len(T), "| resistant:", y.sum(), "| benign_proxy:", (1 - y).sum())
+
+M0 = ["rsasa_mono", "cent_dist"]
+M1 = M0 + ["esm_llr"]
+IFACE = ["buried_area", "contacts", "iface_dist", "iface_x_vol", "iface_x_hydro", "iface_x_blosum"]
+M2 = M1 + IFACE
+
+def make_clf():
+    return make_pipeline(StandardScaler(),
+                         LogisticRegression(C=0.3, class_weight="balanced", max_iter=2000))
+
+def oof(X, repeats=20):
+    preds = np.zeros((repeats, len(T))); aucs = []
+    for r in range(repeats):
+        cv = StratifiedGroupKFold(5, shuffle=True, random_state=r)
+        for tr, te in cv.split(X, y, groups):
+            preds[r, te] = make_clf().fit(X[tr], y[tr]).predict_proba(X[te])[:, 1]
+        aucs.append(roc_auc_score(y, preds[r]))
+    return preds.mean(0), np.array(aucs)
+
+rng = np.random.default_rng(0)
+def boot(pa, pb=None, n=2000):
+    out = []
+    for _ in range(n):
+        i = rng.integers(0, len(y), len(y))
+        if y[i].min() == y[i].max(): continue
+        a = roc_auc_score(y[i], pa[i])
+        out.append(a if pb is None else a - roc_auc_score(y[i], pb[i]))
+    return np.percentile(out, [2.5, 97.5])
+
+res = {}
+for name_, cols in [("M0 position", M0), ("M1 +stability", M1), ("M2 +interface", M2)]:
+    p_, a_ = oof(T[cols].values); res[name_] = p_
+    lo, hi = boot(p_)
+    print(f"{name_:15s} AUC {roc_auc_score(y, p_):.3f}  95% CI [{lo:.2f}, {hi:.2f}]  (split SD {a_.std():.3f})")
+
+d = roc_auc_score(y, res["M2 +interface"]) - roc_auc_score(y, res["M1 +stability"])
+lo, hi = boot(res["M2 +interface"], res["M1 +stability"])
+print(f"\nM2 - M1 = {d:+.3f}  95% CI [{lo:+.3f}, {hi:+.3f}]")
+d01 = roc_auc_score(y, res["M1 +stability"]) - roc_auc_score(y, res["M0 position"])
+lo, hi = boot(res["M1 +stability"], res["M0 position"])
+print(f"M1 - M0 = {d01:+.3f}  95% CI [{lo:+.3f}, {hi:+.3f}]")
+
+# noise control: shuffle the interface block across variants (30 repeats)
+X2 = T[M2].values; idx = [M2.index(c) for c in IFACE]; shuf = []
+for s_ in range(30):
+    Xs = X2.copy(); perm = np.random.default_rng(s_).permutation(len(T))
+    Xs[:, idx] = X2[perm][:, idx]
+    p_, _ = oof(Xs, repeats=2); shuf.append(roc_auc_score(y, p_))
+print(f"\nShuffled-interface control: mean AUC {np.mean(shuf):.3f} "
+      f"(95% range {np.percentile(shuf, 2.5):.2f}-{np.percentile(shuf, 97.5):.2f})")
+
+print("\nSingle-feature AUC (>0.5 = higher value suggests resistant):")
+for c in M2: print(f"  {c:16s} {roc_auc_score(y, T[c]):.3f}")
+
+# VUS ranking (a shortlist for follow-up, NOT a classification)
+final2 = make_clf().fit(T[M2].values, y); final1 = make_clf().fit(T[M1].values, y)
+V = m[(m.group == "VUS") & m.scorable].copy()
+V["score_M2"] = final2.predict_proba(V[M2].values)[:, 1]
+V["score_M1"] = final1.predict_proba(V[M1].values)[:, 1]
+V["conflict"] = V.notes.fillna("").str.contains("CONFLICT")
+V = V.sort_values("score_M2", ascending=False)
+cols = ["variant", "score_M2", "score_M1", "R", "S", "conflict", "buried_area", "esm_llr"]
+V[cols].to_csv(f"{WORK}/VUS_ranking.csv", index=False)
+print(V[cols].head(15).round(2).to_string(index=False))
+
+
+# %% CELL 7b: robustness (ESM-only model, stricter benign set) + Bangladeshi-isolate variants
+rng = np.random.default_rng(1)
+def evaluate(Ts, cols, repeats=20):
+    yy = (Ts.group == "resistant").astype(int).values
+    gg = Ts.residue_number.values; X = Ts[cols].values
+    P = np.zeros((repeats, len(yy)))
+    for r in range(repeats):
+        for tr, te in StratifiedGroupKFold(5, shuffle=True, random_state=r).split(X, yy, gg):
+            P[r, te] = make_clf().fit(X[tr], yy[tr]).predict_proba(X[te])[:, 1]
+    return yy, P.mean(0)
+
+def ci_boot(yy, pa, pb=None, n=2000):
+    out = []
+    for _ in range(n):
+        i = rng.integers(0, len(yy), len(yy))
+        if yy[i].min() == yy[i].max(): continue
+        a = roc_auc_score(yy[i], pa[i])
+        out.append(a if pb is None else a - roc_auc_score(yy[i], pb[i]))
+    return np.percentile(out, [2.5, 97.5])
+
+sets = {"benign = S>=2 (main)": T,
+        "benign = S>=3 (strict)": T[(T.group == "resistant") | (T.label == "susceptible") | (T.S >= 3)]}
+for sname, Ts in sets.items():
+    print(f"\n=== {sname}: resistant {(Ts.group == 'resistant').sum()}, benign {(Ts.group != 'resistant').sum()}")
+    P = {}
+    for mname, cols_ in [("M0", M0), ("M1", M1), ("M2", M2), ("ESM only", ["esm_llr"])]:
+        yy, p_ = evaluate(Ts, cols_); P[mname] = p_
+        lo, hi = ci_boot(yy, p_)
+        print(f"  {mname:9s} AUC {roc_auc_score(yy, p_):.3f} [{lo:.2f}, {hi:.2f}]")
+    lo, hi = ci_boot(yy, P["M2"], P["M1"])
+    print(f"  M2 - M1  {roc_auc_score(yy, P['M2']) - roc_auc_score(yy, P['M1']):+.3f} [{lo:+.3f}, {hi:+.3f}]")
+
+bd = m[m.country_of_isolates.fillna("").str.contains("Bangladesh")][["variant", "group", "scorable"]]
+print("\nVariants with Bangladeshi isolates in the table:\n", bd.to_string(index=False))
+
+
+# %% CELL 8a: exploratory region overlay (literature domains; descriptive only, NOT used as model features)
+# The literature (Radhakrishnan 2014 and later) uses an older 167-aa numbering, 2 higher than ours.
+SHIFT = 2
+for k, aa in {"Y147": "Y", "Y159": "Y", "R32": "R", "E115": "E", "D90": "D", "R92": "R", "R84": "R"}.items():
+    assert SEQ[int(k[1:]) - SHIFT - 1] == aa, k
+print("numbering shift of 2 confirmed on all test residues")
+DBD = (34 - SHIFT, 99 - SHIFT)                                 # wHTH DNA-binding domain (shift assumed)
+DIM = [(16 - SHIFT, 32 - SHIFT), (101 - SHIFT, 160 - SHIFT)]   # dimerisation domain
+
+def region(r):
+    if not r.scorable: return "not scorable"
+    p_ = r.residue_number
+    return ("DNA-binding domain" if DBD[0] <= p_ <= DBD[1] else
+            "dimerisation domain" if any(a <= p_ <= b for a, b in DIM) else "linker/other")
+
+m["domain"] = m.apply(region, axis=1)
+m["at_interface"] = m.buried_area > 5
+print(pd.crosstab(m.domain, m.group))
+from scipy.stats import fisher_exact
+Tm = m[m.train & m.scorable]
+def test(mask, label):
+    a = (mask & (Tm.group == "resistant")).sum();  b = (mask & (Tm.group == "benign_proxy")).sum()
+    c = (~mask & (Tm.group == "resistant")).sum(); d_ = (~mask & (Tm.group == "benign_proxy")).sum()
+    print(f"{label}: inside R/B = {a}/{b}, outside R/B = {c}/{d_}, Fisher p = {fisher_exact([[a, b], [c, d_]])[1]:.3f}")
+test(Tm.domain == "DNA-binding domain", "DNA-binding domain")
+test(Tm.domain == "dimerisation domain", "dimerisation domain")
+test(Tm.at_interface, "4NB5 interface (buried > 5 A^2)")
+m.to_csv(f"{WORK}/variants_with_regions.csv", index=False)
+
+
+# %% CELL 8b: figures and analysis log
+import matplotlib.pyplot as plt
+import importlib.metadata as im
+import biotite.structure.io.pdb as pdb
+import py3Dmol
+
+# Figure 1: AUC bars with 95% CI and the shuffled-feature control
+names = list(res.keys())
+auc = [roc_auc_score(y, res[n]) for n in names]
+ci = [boot(res[n]) for n in names]
+labels = names + ["M2 with shuffled\ninterface (control)"]
+vals = auc + [float(np.mean(shuf))]
+lo_ = [a - c[0] for a, c in zip(auc, ci)] + [float(np.mean(shuf) - np.percentile(shuf, 2.5))]
+hi_ = [c[1] - a for a, c in zip(auc, ci)] + [float(np.percentile(shuf, 97.5) - np.mean(shuf))]
+fig, ax = plt.subplots(figsize=(7, 4.2))
+ax.bar(range(4), vals, yerr=[lo_, hi_], capsize=5, color=["#9ecae1", "#6baed6", "#3182bd", "#bdbdbd"])
+ax.axhline(0.5, ls="--", c="k", lw=1)
+ax.set_xticks(range(4)); ax.set_xticklabels(labels, fontsize=8)
+ax.set_ylabel("Cross-validated AUC (95% CI)"); ax.set_ylim(0.2, 0.9)
+ax.set_title("Interface features did not improve resistance prediction\n"
+             "(65 resistant vs 20 benign-proxy Rv0678 variants)", fontsize=9)
+plt.tight_layout(); fig.savefig(f"{WORK}/fig1_auc.png", dpi=200); plt.show()
+
+# Figure 2: 4NB5 dimer A+B, red = resistant, blue = benign-proxy only, gold = D88/R90
+dimAB = st[np.isin(st.chain_id, ["A", "B"])]
+f = pdb.PDBFile(); pdb.set_structure(f, dimAB); f.write(f"{WORK}/dimerAB.pdb")
+res_pos = sorted(T[T.group == "resistant"].residue_number.unique())
+ben_pos = sorted(set(T[T.group == "benign_proxy"].residue_number) - set(res_pos))
+v = py3Dmol.view(width=700, height=500)
+v.addModel(open(f"{WORK}/dimerAB.pdb").read(), "pdb")
+v.setStyle({"chain": "A"}, {"cartoon": {"color": "lightgrey"}})
+v.setStyle({"chain": "B"}, {"cartoon": {"color": "white"}})
+for ch in ["A", "B"]:
+    v.addStyle({"chain": ch, "resi": [int(p_) for p_ in res_pos], "atom": "CA"}, {"sphere": {"color": "red", "radius": 0.9}})
+    v.addStyle({"chain": ch, "resi": [int(p_) for p_ in ben_pos], "atom": "CA"}, {"sphere": {"color": "blue", "radius": 0.9}})
+    v.addStyle({"chain": ch, "resi": [88, 90], "atom": "CA"}, {"sphere": {"color": "gold", "radius": 1.3}})
+v.zoomTo(); v.show()      # screenshot this view for Figure 2
+
+# Analysis log
+d_main = roc_auc_score(y, res["M2 +interface"]) - roc_auc_score(y, res["M1 +stability"])
+lo_d, hi_d = boot(res["M2 +interface"], res["M1 +stability"])
+def ver(pk):
+    try: return im.version(pk)
+    except Exception: return "not found"
+log = dict(
+    date=str(datetime.date.today()), python=platform.python_version(),
+    versions={p_: ver(p_) for p_ in ["biotite", "scikit-learn", "pandas", "numpy", "scipy", "transformers",
+                                     "torch", "biopython", "py3Dmol", "matplotlib"]},
+    uniprot="I6Y8F7 (165 aa used; numbering Met1)", pdb="4NB5, dimers A+B and C+D, offset 0 vs UniProt",
+    stability_model=name,
+    benign_proxy_rule=f"WHO R=0 and S>={MIN_S}, CONFLICT rows excluded (robustness: S>=3)",
+    n_train=int(len(T)), n_resistant=int(y.sum()), n_benign_proxy=int((1 - y).sum()),
+    cv="StratifiedGroupKFold(5), grouped by residue, 20 repeats; LogisticRegression C=0.3 balanced; 2000 bootstrap",
+    auc={n: round(float(a), 3) for n, a in zip(names, auc)},
+    auc_ci={n: [round(float(c[0]), 3), round(float(c[1]), 3)] for n, c in zip(names, ci)},
+    m2_minus_m1=[round(float(d_main), 3), round(float(lo_d), 3), round(float(hi_d), 3)],
+    shuffled_control_mean=round(float(np.mean(shuf)), 3),
+    boltz="not completed (install time); not used",
+    caveats=["benign class is a proxy", "some resistant labels are in vitro mutants",
+             "ESM-2 35M is a rough stability proxy", "pilot scale"])
+json.dump(log, open(f"{WORK}/analysis_log.json", "w"), indent=2)
+print(json.dumps(log, indent=2))
