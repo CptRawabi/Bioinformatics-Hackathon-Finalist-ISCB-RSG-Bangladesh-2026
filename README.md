@@ -7,7 +7,6 @@ Undergraduate bioinformatics finalist hackathon project (ISCB RSG Bangladesh Bio
 
 **Why it matters (Bangladesh):** Bangladesh is a high-TB-burden country that treats MDR/RR-TB with bedaquiline-based regimens. Rv0678 (MmpR5, a 165-aa homodimeric repressor of the MmpS5-MmpL5 efflux pump) is the most frequent route to BDQ resistance in clinical isolates, with clofazimine cross-resistance. Variants occur in drug-naive patients, including Bangladeshi isolates in a multi-country screen (Battaglia 2020). Two variants in our table come from Bangladeshi isolates: M111K (resistant) and R96W (VUS). We do not claim Bangladesh-specific frequencies.
 
-**Hypothesis (written before running):** interface features add little; VUS can be ranked but not resolved.
 
 ## Result (pilot, null)
 65 resistant vs 20 "benign-proxy" variants, grouped 5-fold CV x20, 95% bootstrap CIs.
