@@ -1,6 +1,6 @@
 # Rv0678 (MmpR5) and bedaquiline resistance: do dimer-interface features help?
 
-Undergraduate bioinformatics hackathon project (ISCB RSG Bangladesh Bioinformatics Hackathon 2026, **Topic 2: Tuberculosis drug targets**, team *Clueless Codon*). Work was done within 3 hours, mostly in Google Colab.
+Undergraduate bioinformatics finalist hackathon project (ISCB RSG Bangladesh Bioinformatics Hackathon 2026, **Topic 2: Tuberculosis drug targets**, team *Clueless Codon*). Work was done within 3 hours, mostly in Google Colab.
 
 ## Question
 > Do dimer-interface features improve prediction of bedaquiline (BDQ) resistance in *Mycobacterium tuberculosis* Rv0678 missense variants beyond position and stability alone, and can they help prioritise variants of uncertain significance (VUS)?
