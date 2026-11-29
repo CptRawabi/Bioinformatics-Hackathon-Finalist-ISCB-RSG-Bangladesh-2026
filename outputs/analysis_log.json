@@ -1,0 +1,56 @@
+{
+  "date": "2026-11-28",
+  "python": "3.13.16",
+  "versions": {
+    "biotite": "2.0.0",
+    "scikit-learn": "1.6.1",
+    "pandas": "2.2.3",
+    "numpy": "2.4.6",
+    "scipy": "1.16.3",
+    "transformers": "5.22.1",
+    "torch": "2.14.1+cu130",
+    "biopython": "1.88"
+  },
+  "uniprot": "I6Y8F7 (165 aa used; numbering Met1)",
+  "pdb": "4NB5, dimers A+B and C+D, offset 0 vs UniProt",
+  "stability_model": "facebook/esm2_t12_35M_UR50D masked-marginal LLR",
+  "benign_proxy_rule": "WHO R=0 and S>=2, CONFLICT rows excluded (robustness: S>=3)",
+  "n_train": 85,
+  "n_resistant": 65,
+  "n_benign_proxy": 20,
+  "cv": "StratifiedGroupKFold(5), grouped by residue, 20 repeats; LogisticRegression C=0.3 balanced; 2000 bootstrap",
+  "auc": {
+    "M0 position": 0.445,
+    "M1 +stability": 0.576,
+    "M2 +interface": 0.53
+  },
+  "auc_ci": {
+    "M0 position": [
+      0.295,
+      0.608
+    ],
+    "M1 +stability": [
+      0.423,
+      0.72
+    ],
+    "M2 +interface": [
+      0.373,
+      0.685
+    ]
+  },
+  "m2_minus_m1": [
+    -0.046,
+    -0.103,
+    0.006
+  ],
+  "shuffled_control_mean": 0.577,
+  "boltz": "not completed (install time); not used",
+  "task_c_numbering": "source used 167-aa numbering; shifted by -2 and verified on 9 residues; domain ranges shifted by assumption",
+  "caveats": [
+    "benign class is a proxy",
+    "some resistant labels are in vitro mutants",
+    "ESM-2 35M is a rough stability proxy",
+    "WHO 3rd ed. table not independently verified",
+    "pilot scale"
+  ]
+}
