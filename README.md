@@ -7,6 +7,36 @@ Undergraduate bioinformatics finalist hackathon project (ISCB RSG Bangladesh Bio
 
 **Why it matters (Bangladesh):** Bangladesh is a high-TB-burden country that treats MDR/RR-TB with bedaquiline-based regimens. Rv0678 (MmpR5, a 165-aa homodimeric repressor of the MmpS5-MmpL5 efflux pump) is the most frequent route to BDQ resistance in clinical isolates, with clofazimine cross-resistance. Variants occur in drug-naive patients, including Bangladeshi isolates in a multi-country screen (Battaglia 2020). Two variants in our table come from Bangladeshi isolates: M111K (resistant) and R96W (VUS). We do not claim Bangladesh-specific frequencies.
 
+## Methodology
+
+### Part 1: Build the variant table (local, PowerShell)
+1. **Download sources** (`scripts/01_download_sources.ps1`): WHO mutation catalogue 3rd ed. (Web Annex C), TB-Profiler `tbdb`, and the primary papers (Battaglia 2020, Villellas 2017, Andries 2014, Hartkoorn 2014, Sonnenkalb 2023).
+2. **Parse the WHO annex** (`scripts/02_parse_who3.ps1`): extract all *Rv0678* bedaquiline rows (grade, resistant/susceptible isolate counts).
+3. **Build the table** (`scripts/03_build_variant_table.ps1`): keep missense variants only, merge WHO and MIC data, flag conflicts, and write `variant_table.csv` (210 variants: 66 resistant, 5 susceptible, 139 VUS).
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/01_download_sources.ps1
+powershell -ExecutionPolicy Bypass -File scripts/02_parse_who3.ps1
+powershell -ExecutionPolicy Bypass -File scripts/03_build_variant_table.ps1
+```
+
+### Part 2: Analysis in Google Colab (`scripts/COLAB_SCRIPTS.txt`)
+Open a new Colab notebook, paste each `# %%` cell in order, and upload `variant_table.csv` when asked. Results are saved to Google Drive in `rv0678/`.
+
+4. **Setup (Cell 1):** mount Drive, install libraries, load `variant_table.csv`.
+5. **Build analysis labels (Cell 2):** *resistant* (66) vs *benign_proxy* (WHO: 0 resistant and at least 2 susceptible isolates, conflicts excluded; 23) vs *VUS* (121, scored later). The script checks that all wild-type residues match the UniProt I6Y8F7 sequence.
+6. **Structure check (Cell 3):** download PDB 4NB5, identify the two true dimers (chains A+B and C+D) from chain contacts, and confirm the numbering matches UniProt (offset 0).
+7. **Structural features (Cell 4):** for each residue, compute burial, distance to the interface centre, buried area, inter-chain contacts, and interface distance, averaged over both dimers.
+8. **Substitution features (Cell 5):** BLOSUM62, size, hydrophobicity and charge change, and interface × severity terms.
+9. **Stability proxy (Cell 6):** ESM-2 35M log-likelihood ratio for each substitution.
+10. **Model comparison (Cell 7):** logistic regression for M0 (position), M1 (+ stability) and M2 (+ interface). Cross-validation is 5-fold, grouped by residue, repeated 20 times, with 95% bootstrap CIs. A shuffled-interface control checks for chance gains. VUS are ranked as a follow-up shortlist.
+11. **Robustness (Cell 7b):** ESM-only model, stricter benign set (at least 3 susceptible isolates), and the variants from Bangladeshi isolates.
+12. **Region overlay (Cell 8a):** exploratory tests for DNA-binding and dimerisation domains (literature numbering shifted by -2 and checked on 9 residues). Not used as model features.
+13. **Figures and log (Cell 8b):** AUC bar chart, the 4NB5 dimer with variants mapped, and `analysis_log.json` (versions, parameters, counts, AUCs).
+
+### Outputs
+`variants_labelled.csv`, `struct_features_4NB5.csv`, `variants_features_v2.csv`, `variants_with_regions.csv`, `VUS_ranking.csv`, `fig1_auc.png`, `dimerAB.pdb`, `analysis_log.json` (copy these into `outputs/`).
+
 
 ## Result (pilot, null)
 65 resistant vs 20 "benign-proxy" variants, grouped 5-fold CV x20, 95% bootstrap CIs.
@@ -20,15 +50,6 @@ Undergraduate bioinformatics finalist hackathon project (ISCB RSG Bangladesh Bio
 
 M2 minus M1 = -0.046 [-0.105, +0.008]. With a stricter benign set the difference was +0.005 [-0.067, +0.080]. Stability score alone: AUC 0.63 [0.47, 0.78] (weak hint). Exploratory Fisher tests: DNA-binding domain p = 0.12, 4NB5 interface p = 0.41. **No detectable gain from interface features.** This is not proof of no effect.
 
-## Workflow (Context, Problem, Execute, Evaluate, Record)
-1. **Context:** background on Rv0678, BDQ regimens in Bangladesh, WHO variant grading.
-2. **Problem:** fix the question, hypothesis, and evidence rule (AUC and M2 minus M1 count; affinity, DNA specificity and calling any VUS "resistant" do not).
-3. **Execute**
-   - **Task A (PowerShell, `scripts/`)**: curate 210 missense variants from the WHO catalogue and primary papers -> `variant_table.csv`.
-   - **Colab (`COLAB_SCRIPTS.txt`)**, in cell order:
-     1. Setup and load table; 2. build labels (resistant / benign_proxy / VUS); 3. fetch PDB 4NB5, find true dimers (chains A+B and C+D) and check numbering (offset 0); 4. per-residue structure features (burial, distance to interface, buried area, contacts) averaged over both dimers; 5. substitution features (BLOSUM62, size, hydrophobicity, charge, interface x severity); 6. stability proxy with ESM-2 35M; 7. models M0/M1/M2, shuffled control, VUS ranking.
-4. **Evaluate:** robustness (ESM-only, strict benign set), Bangladeshi-isolate variants, exploratory domain enrichment (literature numbering shifted by -2, verified on 9 residues), figures.
-5. **Record:** `analysis_log.json` (versions, parameters, counts, AUCs), saved tables and figures in Google Drive `rv0678/`.
 
 ## Repository Layout
 
@@ -47,7 +68,7 @@ M2 minus M1 = -0.046 [-0.105, +0.008]. With a stricter benign set the difference
 | `outputs/figure2_hackathon.png` | Second analysis figure. |
 | `README.md` | Project overview, methodology, and reproduction instructions. |
 
-## Variant table (Task A)
+## Variant table 
 - **210 variants:** 66 resistant (5 WHO group 1, 38 group 2, 23 MIC-based), 5 susceptible (D15G, L39S, A86T, A101T, M146R; MIC-based), 139 VUS (WHO group 3, including 12 flagged `CONFLICT` where MICs disagree).
 - **Rules:** missense only (no frameshift, stop, indel, start-codon or promoter variants). WHO groups 1-2 -> resistant, group 3 -> VUS, unless primary MIC data said otherwise (flagged). One row per variant.
 - **Analysis labels (Colab):** benign_proxy = 5 susceptible plus VUS with 0 resistant and at least 2 susceptible WHO isolates, conflicts excluded (23, of which 20 had structure coverage). Stricter run: at least 3 susceptible isolates.
