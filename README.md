@@ -33,10 +33,10 @@ M2 minus M1 = -0.046 [-0.105, +0.008]. With a stricter benign set the difference
 ## Repository layout
 | File | Purpose |
 |---|---|
-| `variant_table.csv` | Task A output, 210 missense variants (Met1 numbering) |
+
 | `scripts/01-03_*.ps1`, `CODING_SCRIPTS.txt` | Task A PowerShell scripts (download, parse WHO annex, build table) |
 | `COLAB_SCRIPTS.txt` | All Colab cells (analysis, figures, log) |
-| `outputs/` (create) | Files written to Drive: `variants_labelled.csv`, `struct_features_4NB5.csv`, `variants_features_v2.csv`, `variants_with_regions.csv`, `VUS_ranking.csv`, `fig1_auc.png`, `dimerAB.pdb`, `analysis_log.json` |
+| `outputs/` | Files written to Drive: `variant_table.csv`, `figure1_hackathon.png`, `figure2_hackathon.png`
 
 ## Variant table (Task A)
 - **210 variants:** 66 resistant (5 WHO group 1, 38 group 2, 23 MIC-based), 5 susceptible (D15G, L39S, A86T, A101T, M146R; MIC-based), 139 VUS (WHO group 3, including 12 flagged `CONFLICT` where MICs disagree).
