@@ -21,7 +21,7 @@ powershell -ExecutionPolicy Bypass -File scripts/03_build_variant_table.ps1
 ```
 
 ### Part 2: Analysis in Google Colab (`scripts/COLAB_SCRIPTS.txt`)
-Open a new Colab notebook, paste each `# %%` cell in order, and upload `variant_table.csv` when asked. Results are saved to Google Drive in `rv0678/`.
+Open a new Colab notebook, paste each `# %%` cell in order, and upload `variant_table.csv` when asked.
 
 4. **Setup (Cell 1):** mount Drive, install libraries, load `variant_table.csv`.
 5. **Build analysis labels (Cell 2):** *resistant* (66) vs *benign_proxy* (WHO: 0 resistant and at least 2 susceptible isolates, conflicts excluded; 23) vs *VUS* (121, scored later). The script checks that all wild-type residues match the UniProt I6Y8F7 sequence.
@@ -35,7 +35,7 @@ Open a new Colab notebook, paste each `# %%` cell in order, and upload `variant_
 13. **Figures and log (Cell 8b):** AUC bar chart, the 4NB5 dimer with variants mapped, and `analysis_log.json` (versions, parameters, counts, AUCs).
 
 ### Outputs
-`variants_labelled.csv`, `struct_features_4NB5.csv`, `variants_features_v2.csv`, `variants_with_regions.csv`, `VUS_ranking.csv`, `fig1_auc.png`, `dimerAB.pdb`, `analysis_log.json` (copy these into `outputs/`).
+`variants_labelled.csv`, `struct_features_4NB5.csv`, `variants_features_v2.csv`, `variants_with_regions.csv`, `VUS_ranking.csv`, `fig1_auc.png`, `dimerAB.pdb`, `analysis_log.json`.
 
 
 ## Result (pilot, null)
@@ -86,7 +86,7 @@ M2 minus M1 = -0.046 [-0.105, +0.008]. With a stricter benign set the difference
 | UniProt | I6Y8F7 (165-aa sequence used) | sequence |
 | RCSB PDB | 4NB5, 1.64 A (Radhakrishnan 2014) | dimer structure |
 
-**Software (as logged, 28 Nov 2026, Colab):** Python 3.13.16, Biotite 2.0.0, scikit-learn 1.6.1, pandas 2.2.3, NumPy 2.4.6, SciPy 1.16.3, Biopython 1.88, transformers 5.22.1, torch 2.14.1, ESM-2 35M (`facebook/esm2_t12_35M_UR50D`). py3Dmol and matplotlib versions were not logged (the script now logs them).
+**Software (as logged, 28 Nov 2026, Colab):** Python 3.13.16, Biotite 2.0.0, scikit-learn 1.6.1, pandas 2.2.3, NumPy 2.4.6, SciPy 1.16.3, Biopython 1.88, transformers 5.22.1, torch 2.14.1, ESM-2 35M (`facebook/esm2_t12_35M_UR50D`). py3Dmol and matplotlib versions were not logged.
 
 ## How to reproduce
 ```powershell
